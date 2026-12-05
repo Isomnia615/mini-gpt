@@ -29,27 +29,39 @@ class MultiHeadAttention(nn.Module):
         self.head_dim = d_model // head
         self.scale = self.head_dim ** -0.5
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, past_kv=None, use_cache: bool = False):
         batch, block, d_model = x.shape
-        if block > self.mask.size(0):
+
+        # 1) 历史长度：past_kv 是上一轮存下的 (k, v)
+        past = 0 if past_kv is None else past_kv[0].size(2)
+        total = past + block
+        if total > self.mask.size(0):
             raise AssertionError(
-                f"输入序列长度 {block} 超过 attention block_size {self.mask.size(0)}"
+                f"past+new={total} 超过 attention block_size {self.mask.size(0)}"
             )
 
         q = self.query(x).view(batch, block, self.head, self.head_dim).transpose(1, 2)
         k = self.key(x).view(batch, block, self.head, self.head_dim).transpose(1, 2)
         v = self.value(x).view(batch, block, self.head, self.head_dim).transpose(1, 2)
 
-        positions = torch.arange(block, device=x.device)
+        # 2) 位置必须从 past 开始（RoPE 用绝对位置）
+        positions = torch.arange(past, total, device=x.device)
         q = apply_rope(q, positions)
         k = apply_rope(k, positions)
 
+        # 3) 把新算的 k/v 接到历史后面
+        if past_kv is not None:
+            k = torch.cat([past_kv[0], k], dim=2)
+            v = torch.cat([past_kv[1], v], dim=2)
+        present = (k, v) if use_cache else None
+
         attn = (q @ k.transpose(-2, -1)) * self.scale
-        attn = attn.masked_fill(~self.mask[:block, :block], float("-inf"))
+        # 4) 掩码按 query 行偏移：新 token 只能看 [0, total)
+        attn = attn.masked_fill(~self.mask[past:total, :total], float("-inf"))
         attn = torch.softmax(attn, dim=-1)
         attn = self.attn_dropout(attn)
 
         y = attn @ v
         y = y.transpose(1, 2).contiguous().view(batch, block, d_model)
         y = self.out(y)
-        return self.resid_dropout(y)
+        return self.resid_dropout(y), present

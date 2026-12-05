@@ -34,12 +34,18 @@ class GPT(nn.Module):
         # weight tying：输出层和 token embedding 共享参数
         self.lm_head.weight = self.embedding.token_embedding.weight
 
-    def forward(self, idx: torch.Tensor, targets: torch.Tensor | None = None):
+    def forward(self, idx, targets=None, past_kv=None, use_cache: bool = False):
         x = self.embedding(idx)
-        for block in self.blocks:
-            x = block(x)
-        x = self.ln_f(x) # 最后的 layer norm
-        logits = self.lm_head(x) # 得到预测分数
+
+        presents = [] if use_cache else None
+        for i, block in enumerate(self.blocks):
+            layer_past = None if past_kv is None else past_kv[i]
+            x, present = block(x, past_kv=layer_past, use_cache=use_cache)
+            if use_cache:
+                presents.append(present)
+
+        x = self.ln_f(x)
+        logits = self.lm_head(x)
 
         loss = None
         if targets is not None:
@@ -47,6 +53,10 @@ class GPT(nn.Module):
                 logits.view(-1, logits.size(-1)),
                 targets.reshape(-1),
             )
+
+        # 向后兼容：不开启 cache 时保持原来的两个返回值
+        if use_cache:
+            return logits, loss, presents
         return logits, loss
 
     def count_parameters(self, trainable_only: bool = True) -> int:
