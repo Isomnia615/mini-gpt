@@ -16,7 +16,7 @@ if not __package__:
 from tokenizer.bpe import BPETokenizer
 from models.config import TrainConfig
 
-NUM_MERGES = 800
+NUM_MERGES = 1200
 
 
 def split_train_val(
