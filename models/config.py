@@ -12,9 +12,9 @@ class TrainConfig:
     dropout: float = 0.1
 
     # 模型相关
-    d_model: int = 128
-    head: int = 4
-    layers: int = 4
+    d_model: int = 192
+    head: int = 6
+    layers: int = 6
     device: str = field(
         default_factory=lambda: "cuda" if torch.cuda.is_available() else "cpu"
     )

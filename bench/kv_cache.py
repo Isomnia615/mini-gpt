@@ -15,11 +15,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from models.forward import GPT  # noqa: E402
 
-VOCAB, DEV, BLOCK = 7756, "cuda", 1024
+VOCAB, DEV, BLOCK = 13707, "cuda", 1024
 CONFIGS = [  # (prompt_len, gen_len, batch)
-    # (32, 64, 1), (32, 128, 1), (128, 64, 1), (128, 128, 1),
-    # (32, 64, 16), (32, 128, 16), (128, 64, 16), (128, 128, 16),
-    (128, 64, 16), (128, 128, 16), (128, 256, 16), (128, 512, 16),
+    (32, 64, 1), (32, 128, 1), (128, 64, 1), (128, 128, 1),
+    (32, 64, 16), (32, 128, 16), (128, 64, 16), (128, 128, 16),
+    # gen 继续拉长（bs=16），画 scaling 曲线
+    (128,256,16),(128,512,16),
+    # bs=1 的长 gen 对照：验证“小 batch 下 cache 不划算”
+    (128,256,1),(128,512,1)
 ]
 
 
@@ -85,14 +88,14 @@ def run(fn):
 
 def main():
     Path("results").mkdir(exist_ok=True)
-    model = GPT(VOCAB, BLOCK, 128, 4, 4, dropout=0.0).to(DEV)
+    model = GPT(VOCAB, BLOCK, 192, 6, 6, dropout=0.0).to(DEV)
     model.eval()
 
     torch.manual_seed(0)
     verify(model, torch.randint(0, VOCAB, (2, 32), device=DEV))
     print("✓ 数值一致性校验通过（prefill 与逐 token 两条路径都比对过）\n")
 
-    out = Path("results/kv_cache_scaling.jsonl")
+    out = Path("results/kv_cache_v3.jsonl")
     with out.open("w", encoding="utf-8") as f:
         for prompt, gen, bs in CONFIGS:
             torch.manual_seed(0)

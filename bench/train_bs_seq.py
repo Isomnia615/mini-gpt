@@ -14,11 +14,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from models.forward import GPT  # noqa: E402
 
-VOCAB, DEV, BLOCK = 7756, "cuda", 512
+VOCAB, DEV, BLOCK = 13707, "cuda", 256
 GRID = [
     (64, 128), (128, 128), (256, 128),
     (32, 256), (64, 256), (128, 256),
-    (16, 512), (32, 512), (64, 512),
 ]
 WARMUP, K_STEPS, REPEATS = 3, 10, 5
 
@@ -54,13 +53,13 @@ def gpu_ms_of(step):
 
 def main():
     Path("results").mkdir(exist_ok=True)
-    model = GPT(VOCAB, BLOCK, 128, 4, 4, dropout=0.1).to(DEV)
+    model = GPT(VOCAB, BLOCK, 192, 6, 6, dropout=0.1).to(DEV)
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=5e-4)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"参数量: {n_params:,}  最大序列: {BLOCK}")
 
-    out = Path("results/train_bs_seq_v3.jsonl")
+    out = Path("results/train_bs_seq_v4.jsonl")
     with out.open("w", encoding="utf-8") as f:
         for bs, seq in GRID:
             x = torch.randint(0, VOCAB, (bs, seq), device=DEV)
@@ -72,7 +71,7 @@ def main():
                 loss.backward()
                 opt.step()
 
-            row = {"exp": "train_bs_seq_v3", "bs": bs, "seq": seq, "tokens": bs * seq}
+            row = {"exp": "train_bs_seq", "bs": bs, "seq": seq, "tokens": bs * seq}
             try:
                 for _ in range(WARMUP):
                     step()

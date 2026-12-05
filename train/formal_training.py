@@ -16,6 +16,9 @@ from models.forward import GPT
 from tokenizer.bpe import BPETokenizer
 from train.scheduler import get_scheduler
 
+torch.manual_seed(42)
+np.random.seed(42)
+
 data_dir = PROJECT_ROOT / "data"
 required_files = [
     data_dir / "train_data.npy",

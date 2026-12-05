@@ -28,10 +28,10 @@ def generate(
     idx,
     max_new_tokens,
     block_size,
-    temperature=1.0,
+    temperature=0.75,
     top_k=None,
-    top_p=None,
-    repetition_penalty=1.0,
+    top_p=0.95,
+    repetition_penalty=1.35,
 ):
     model.eval()
 
