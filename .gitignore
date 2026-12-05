@@ -1,0 +1,21 @@
+# python缓存
+__pycache__/
+*.pyc
+
+# 模型权重
+*.pth
+*.pt
+
+#大数据集
+*.npy
+data/_src/
+data/corpus.txt
+data/corpus_clean.txt
+
+# 临时文件
+.venv/
+_tmp_*
+
+# 旧训练日志
+logs/*.csv
+
