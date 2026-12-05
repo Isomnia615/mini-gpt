@@ -1,0 +1,11 @@
+# 运行环境：Python >= 3.10
+#
+# GPU 训练建议装官方 CUDA 轮子，例如 RTX 3090 + CUDA 12.1：
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121
+
+torch>=2.0
+numpy>=1.24
+
+# 可选：画图/分析脚本用
+# pandas>=2.0
+# matplotlib>=3.7

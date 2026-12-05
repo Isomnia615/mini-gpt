@@ -59,7 +59,7 @@ def main():
     n_params = sum(p.numel() for p in model.parameters())
     print(f"参数量: {n_params:,}  最大序列: {BLOCK}")
 
-    out = Path("results/train_bs_seq_v4.jsonl")
+    out = Path("results/train_bs_seq_v1.jsonl")
     with out.open("w", encoding="utf-8") as f:
         for bs, seq in GRID:
             x = torch.randint(0, VOCAB, (bs, seq), device=DEV)

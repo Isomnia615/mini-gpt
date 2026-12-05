@@ -4,18 +4,15 @@
 
 `data/corpus.txt` 现在 **19,402,513 字符**，分两批构成：
 
-| 批次 | 内容 | 字符数 |
-| --- | --- | ---: |
-| v1（原有） | 四大名著 + 儒林外史 + 古典文学选读 | 3,521,239 |
-| v2（本次扩充） | 白话小说、文言小说、史书、经部、诸子、散文、诗词曲、蒙学 | 15,881,038 |
-| 合计 |  | **19,402,513** |
-
-v1 的原文完整保留在文件开头（逐字节不变），v2 追加在其后；原文备份见
-`data/corpus_v1_3.52m.txt`。
+| 内容 | 字符数 |
+| --- | ---: |
+| 四大名著 + 儒林外史 + 古典文学选读 | 3,521,239 |
+| 白话小说、文言小说、史书、经部、诸子、散文、诗词曲、蒙学 | 15,881,038 |
+| 合计 | **19,402,513** |
 
 ## 组成明细
 
-### v1（3,521,239 字）
+### 3,521,239 字
 
 | 部分 | 内容 | 字符数 |
 | --- | --- | ---: |
@@ -26,7 +23,7 @@ v1 的原文完整保留在文件开头（逐字节不变），v2 追加在其�
 | 小说 | 《水浒传》120 回 | 887,709 |
 | 附录 | 《唐诗三百首》366 首、<br>《诗经》305 篇、《宋词三百首》280 首 | 108,140 |
 
-### v2（15,881,038 字）
+### 15,881,038 字
 
 | 体裁 | 部分 | 字符数 |
 | --- | --- | ---: |
@@ -49,15 +46,10 @@ v1 的原文完整保留在文件开头（逐字节不变），v2 追加在其�
 
 ## 来源
 
-v1（沿用上一版）：
-
 - 《红楼梦》<https://github.com/EaconTang/gitbook-hongloumeng>；
   唐诗/诗经/宋词 <https://github.com/chinese-poetry/chinese-poetry>。
 - 《儒林外史》<https://ynyn34.com/guwen/rulinwaishi/> 等。
 - 三国/西游/水浒 <http://www.zggdwx.com/>；交叉校对 <https://github.com/tennessine/corpus>。
-
-v2：
-
 - 明清小说、聊斋志异、经部与诸子：<https://github.com/xp44mm/hanchuancaolu>
   （三言二拍、封神演义为简体；聊斋、经部诸子为繁体 HTML，已转简体）。
 - 全唐诗、宋词、元曲、花间集、诗经、楚辞、论语、四书、蒙学、古文观止：
@@ -69,11 +61,7 @@ v2：
 可删，重跑构建脚本会重新下载）。
 
 ## 清洗与格式
-
-格式与 v1 完全一致：书名单独一行、回目/篇名单独一行、每段之间空一行。
-
-v2 的清洗规则：
-
+清洗规则：
 1. **繁简统一**：用 OpenCC 的 `TSCharacters.txt` + `TSPhrases.txt` 做最长匹配转换。
    只对繁体占比 > 2% 的文本转换——直接对简体文本跑一遍会把「乾隆」错转成「干隆」、
    「乾坤」错转成「干坤」，这个阈值是必须的。转换后残留繁体比例均 < 0.8%。
@@ -122,47 +110,8 @@ BPE 训练耗时约 40 秒；`_train_fast` 要为每个 token 位置维护集合
 - 训练集 13.98M token，`bs=24 / block=128` 时每 epoch 约 **4,550 step**。
   旧语料 15,000 步约 19 个 epoch，现在同样的步数只有 3.3 个 epoch。
 
-## 重新生成
 
-```powershell
-# v1 的部分（历史脚本，依赖 data/_src/base 与 data/_src/zggdwx，这两个目录已不存在）
-# python data/build_corpus.py
-
-# v2：抓取 + 解析 + 繁简转换 + 去重 + 追加
-python data/_src/build_additions.py      # 产出 data/_src/_staging/{additions.txt,manifest.json,qc.txt}
-python data/_src/append_to_corpus.py     # 备份 v1 后追加，并校验
-
-python data/prepare_data.py --merges 1200   # 重建 corpus_clean/tokenizer/npy/meta
-```
-
-`build_additions.py` 是幂等的：素材有缓存，重跑不会重复下载；
-`append_to_corpus.py` 只在 `corpus_v1_3.52m.txt` 不存在时才做备份，
-重复运行会把 v2 再追加一遍，**重跑前先把 `corpus.txt` 还原成 v1 备份**。
-
-以上三步在本轮都已执行完，当前 `tokenizer.json` / `train_data.npy` / `val_data.npy` /
-`meta.json` 与 `corpus.txt` 是同一批数据。
 
 ## 注意
-
-- 旧 checkpoint 的 `vocab_size=6609`，当前的 `tokenizer.json` 是 13,707，两者完全不兼容，
-  必须从头训练（`checkpoints/best.pt` 不能再加载到新模型上）。
 - 验证集仍按 128-token 块从全语料随机划分（`seed=42`），同一本书会同时出现在
   训练集和验证集里；如果要衡量真实泛化能力，需要按书切分（例如整本《西游记》做验证集）。
-- `train_data.npy` 用 int64 存（106.7 MB）。改成 `np.uint16` 可以压到约 27 MB，
-  加载后 `formal_training.py` 里的 `.long()` 会自动转回 int64，行为不变。
-
-## 备份
-
-- `data/corpus_v1_3.52m.txt`：v1 语料原件（3,521,239 字）。
-- `data/backup_before_19m/`：v1 语料用的 tokenizer / meta / npy（vocab 7,756）。
-
-更早的 `backup_before_3.5m/`、`backup_before_1.3m/`、`backup_before_120/` 是历史记录，
-当前工作区里已不存在。
-
-## v1 的清洗记录（保留）
-
-1. 删去源站给生僻字加的形音说明（如 `□「音“此”，字形左“足”右“此”」`），只留 `□`。
-2. 三国里被写成 `?` 的 82 处缺字按上下文补回（祎、惇、郃、唬、亹、躄、磾、邠、墨 等）。
-3. 三国第十九回「白门楼」一段在多份电子本里是乱码，改用另一份电子本整段替换。
-4. 清掉 HTML 实体与圈码/注音符号；水浒的 `「」` 统一成 `“”`、`∶` 统一成 `：`。
-5. 水浒有 87 处缺字被字母替换（如 `风liu`），无法还原，只删字母。

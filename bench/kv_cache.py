@@ -95,7 +95,7 @@ def main():
     verify(model, torch.randint(0, VOCAB, (2, 32), device=DEV))
     print("✓ 数值一致性校验通过（prefill 与逐 token 两条路径都比对过）\n")
 
-    out = Path("results/kv_cache_v3.jsonl")
+    out = Path("results/kv_cache_v1.jsonl")
     with out.open("w", encoding="utf-8") as f:
         for prompt, gen, bs in CONFIGS:
             torch.manual_seed(0)
