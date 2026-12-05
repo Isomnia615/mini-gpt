@@ -15,10 +15,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from models.forward import GPT  # noqa: E402
 
-VOCAB, DEV, BLOCK = 7756, "cuda", 256
+VOCAB, DEV, BLOCK = 7756, "cuda", 1024
 CONFIGS = [  # (prompt_len, gen_len, batch)
-    (32, 64, 1), (32, 128, 1), (128, 64, 1), (128, 128, 1),
-    (32, 64, 16), (32, 128, 16), (128, 64, 16), (128, 128, 16),
+    # (32, 64, 1), (32, 128, 1), (128, 64, 1), (128, 128, 1),
+    # (32, 64, 16), (32, 128, 16), (128, 64, 16), (128, 128, 16),
+    (128, 64, 16), (128, 128, 16), (128, 256, 16), (128, 512, 16),
 ]
 
 
@@ -91,7 +92,7 @@ def main():
     verify(model, torch.randint(0, VOCAB, (2, 32), device=DEV))
     print("✓ 数值一致性校验通过（prefill 与逐 token 两条路径都比对过）\n")
 
-    out = Path("results/kv_cache.jsonl")
+    out = Path("results/kv_cache_scaling.jsonl")
     with out.open("w", encoding="utf-8") as f:
         for prompt, gen, bs in CONFIGS:
             torch.manual_seed(0)
