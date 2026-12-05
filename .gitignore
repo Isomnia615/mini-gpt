@@ -11,6 +11,8 @@ __pycache__/
 data/_src/
 data/corpus.txt
 data/corpus_clean.txt
+data/corpus_v1_*.txt
+data/backup_before_*/
 
 # 临时文件
 .venv/
