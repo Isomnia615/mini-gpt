@@ -1,104 +1,112 @@
-"""
-实验一：batch size × sequence length 对训练速度/显存的影响。
+"""实验一：固定计算量下，batch size × sequence length 对训练速度/显存的影响。
 
 用法（项目根目录）：python bench/train_bs_seq.py
-结果写入 results/train_bs_seq.jsonl
+输出：results/train_bs_seq_v3.jsonl
 """
 import json
-import statistics
 import sys
-import time
 from pathlib import Path
 
 import torch
+from torch.profiler import ProfilerActivity, profile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from models.forward import GPT  # noqa: E402
 
-from models.forward import GPT 
-
-VOCAB = 7756          # 和 tokenizer.json 一致
-DEVICE = "cuda"
-SEQ_LIST = (32, 64, 128)                      # 序列长度
-BS_LIST = (1, 2, 4, 8, 16, 32, 64)            # batch size
-WARMUP, ITERS = 3, 10                         # 热身3次，正式测10次
-K_STEPS = 10     # 一次连续跑 10 步
-REPEATS = 5      # 重复 5 组取中位数
+VOCAB, DEV, BLOCK = 7756, "cuda", 512
+GRID = [
+    (64, 128), (128, 128), (256, 128),
+    (32, 256), (64, 256), (128, 256),
+    (16, 512), (32, 512), (64, 512),
+]
+WARMUP, K_STEPS, REPEATS = 3, 10, 5
 
 
-def measure_block(fn,k_steps=K_STEPS, repeats=REPEATS):
-    """返回每步耗时（毫秒）的中位数。整块只同步一次，把固定开销摊掉。"""
-    per_step = []
-    for _ in range(repeats):
+def dev_us(e):
+    return getattr(e, "self_device_time_total", getattr(e, "self_cuda_time_total", 0))
+
+
+def event_ms(step):
+    """连续 K 步再算平均，返回中位数（毫秒/步）。"""
+    per = []
+    for _ in range(REPEATS):
         torch.cuda.synchronize()
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
-        start.record()
-        for _ in range(k_steps):
-            fn()
-        end.record()
+        s, e = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        s.record()
+        for _ in range(K_STEPS):
+            step()
+        e.record()
         torch.cuda.synchronize()
-        per_step.append(start.elapsed_time(end) / k_steps)   # ms/步
-    per_step.sort()
-    return per_step[len(per_step) // 2]
+        per.append(s.elapsed_time(e) / K_STEPS)
+    per.sort()
+    return per[len(per) // 2]
+
+
+def gpu_ms_of(step):
+    """只用 CUDA 活动统计 kernel 时间，避免算子行与 kernel 行重复计数。"""
+    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+        for _ in range(K_STEPS):
+            step()
+        torch.cuda.synchronize()
+    return sum(dev_us(x) for x in prof.key_averages()) / K_STEPS / 1e3
 
 
 def main():
     Path("results").mkdir(exist_ok=True)
-
-    # 模型只建一次：架构固定，只改输入形状
-    model = GPT(VOCAB, 128, 128, 4, 4, dropout=0.1).to(DEVICE)
+    model = GPT(VOCAB, BLOCK, 128, 4, 4, dropout=0.1).to(DEV)
     model.train()
     opt = torch.optim.AdamW(model.parameters(), lr=5e-4)
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"参数量: {n_params:,}  最大序列: {BLOCK}")
 
-    with open("results/train_bs_seq.jsonl", "w", encoding="utf-8") as f:
-        for seq in SEQ_LIST:
-            for bs in BS_LIST:
-                x = torch.randint(0, VOCAB, (bs, seq), device=DEVICE)
-                y = torch.randint(0, VOCAB, (bs, seq), device=DEVICE)
-                # 随机造指定规格的token用来测速度
+    out = Path("results/train_bs_seq_v3.jsonl")
+    with out.open("w", encoding="utf-8") as f:
+        for bs, seq in GRID:
+            x = torch.randint(0, VOCAB, (bs, seq), device=DEV)
+            y = torch.randint(0, VOCAB, (bs, seq), device=DEV)
 
-                def step():
-                    opt.zero_grad(set_to_none=True)
-                    _, loss = model(x, y)
-                    loss.backward()
-                    opt.step()
+            def step():
+                opt.zero_grad(set_to_none=True)
+                _, loss = model(x, y)
+                loss.backward()
+                opt.step()
 
-                row = {"exp": "train_bs_seq", "bs": bs, "seq": seq}
-                try:
-                    for _ in range(WARMUP):
-                        step()
-                    torch.cuda.synchronize()
-                    torch.cuda.empty_cache()
-                    torch.cuda.reset_peak_memory_stats()
-                    # 预热，建cuda上下文，编译kernels，清空显存峰值统计，否则第一次正式跑慢很多倍
+            row = {"exp": "train_bs_seq_v3", "bs": bs, "seq": seq, "tokens": bs * seq}
+            try:
+                for _ in range(WARMUP):
+                    step()
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
 
-                    ms = measure_block(step)
-                    med = ms / 1e3
-                    row.update(
-                        status="ok",
-                        ms_median=round(ms, 3),
-                        tokens_per_s=round(bs * seq / med, 1),
-                        peak_mb=round(torch.cuda.max_memory_allocated() / 2**20, 1),
-                        reserved_mb=round(torch.cuda.max_memory_reserved() / 2**20, 1),
-                    )
-                except RuntimeError as e:
-                    if "out of memory" not in str(e):
-                        raise
-                    row["status"] = "oom"
-                    opt.zero_grad(set_to_none=True)
-                    torch.cuda.empty_cache()
+                ms = event_ms(step)
+                gpu_ms = gpu_ms_of(step)
+                peak = torch.cuda.max_memory_allocated() / 2**20
+                row.update(
+                    status="ok",
+                    ms_step=round(ms, 3),
+                    cpu_ms=round(max(ms - gpu_ms, 0), 3),
+                    gpu_ms=round(gpu_ms, 3),
+                    gpu_ratio=round(gpu_ms / ms, 3),
+                    tokens_per_s=round(bs * seq / (ms / 1e3), 1),
+                    gpu_tflops=round(6 * n_params * bs * seq / (gpu_ms / 1e3) / 1e12, 2),
+                    peak_mb=round(peak, 1),
+                    mb_per_token=round(peak * 2**20 / (bs * seq) / 2**20, 4),
+                )
+            except RuntimeError as e:
+                if "out of memory" not in str(e):
+                    raise
+                row["status"] = "oom"
+                opt.zero_grad(set_to_none=True)
+                torch.cuda.empty_cache()
 
-                print(row)
-                f.write(json.dumps(row, ensure_ascii=False) + "\n")
-                f.flush()
-                del x, y, step
+            print(row)
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            f.flush()
+            del x, y, step
 
-                if row["status"] == "oom":
-                    print(f"  ↳ seq={seq} 在 bs={bs} 显存不足，更大的 bs 跳过")
-                    break
-
-    print("\n完成：results/train_bs_seq.jsonl")
+    print(f"\n完成：{out}")
 
 
 if __name__ == "__main__":
