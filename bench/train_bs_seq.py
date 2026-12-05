@@ -22,18 +22,25 @@ DEVICE = "cuda"
 SEQ_LIST = (32, 64, 128)                      # 序列长度
 BS_LIST = (1, 2, 4, 8, 16, 32, 64)            # batch size
 WARMUP, ITERS = 3, 10                         # 热身3次，正式测10次
+K_STEPS = 10     # 一次连续跑 10 步
+REPEATS = 5      # 重复 5 组取中位数
 
 
-def measure(fn):
-    """跑 ITERS 次，返回每次耗时（秒）。"""
-    ts = []
-    for _ in range(ITERS):
+def measure_block(fn,k_steps=K_STEPS, repeats=REPEATS):
+    """返回每步耗时（毫秒）的中位数。整块只同步一次，把固定开销摊掉。"""
+    per_step = []
+    for _ in range(repeats):
         torch.cuda.synchronize()
-        t0 = time.perf_counter()
-        fn()
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
+        for _ in range(k_steps):
+            fn()
+        end.record()
         torch.cuda.synchronize()
-        ts.append(time.perf_counter() - t0)
-    return sorted(ts)
+        per_step.append(start.elapsed_time(end) / k_steps)   # ms/步
+    per_step.sort()
+    return per_step[len(per_step) // 2]
 
 
 def main():
@@ -66,12 +73,11 @@ def main():
                     torch.cuda.reset_peak_memory_stats()
                     # 预热，建cuda上下文，编译kernels，清空显存峰值统计，否则第一次正式跑慢很多倍
 
-                    ts = measure(step)
-                    med = statistics.median(ts) # 取中位数
+                    ms = measure_block(step)
+                    med = ms / 1e3
                     row.update(
                         status="ok",
-                        ms_median=round(med * 1e3, 2),
-                        ms_min=round(ts[0] * 1e3, 2),
+                        ms_median=round(ms, 3),
                         tokens_per_s=round(bs * seq / med, 1),
                         peak_mb=round(torch.cuda.max_memory_allocated() / 2**20, 1),
                         reserved_mb=round(torch.cuda.max_memory_reserved() / 2**20, 1),
